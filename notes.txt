@@ -1,0 +1,9 @@
+Printer version :
+"react-native-thermal-receipt-printer-image-qr": "^0.1.12",
+
+npm i react-native-thermal-receipt-printer-image-qr@^0.1.12
+
+Tipe Pesanan 
+Payment method : Cash, QRIS
+
+Di laporan penjualan, ada filter tipe pesanan / harga, dropdown, option-nya harga-harga dari produk

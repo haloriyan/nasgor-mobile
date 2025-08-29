@@ -1,0 +1,370 @@
+import { Ionicons, MaterialIcons } from "@expo/vector-icons";
+import React, { act, useEffect, useRef, useState } from "react";
+import { Image, Pressable, ScrollView, StyleSheet, TouchableOpacity, TextInput, View, ActivityIndicator, RefreshControl } from "react-native";
+import { Button, Inline, Input, Text } from "ripal-ui";
+import Currency from "../../../lib/Currency";
+import { KeyboardAwareScrollView } from "react-native-keyboard-aware-scroll-view";
+import AsyncStorage from "../../../lib/AsyncStorage";
+import axios from "axios";
+import config from "../../../ripal-ui.config";
+import BottomSheet from "../../../components/BottomSheet";
+import { useDebouncedCallback } from "use-debounce";
+
+const StockOrder = ({navigation, route}) => {
+    const { user } = route.params;
+    const [scroll, setScroll] = useState(0);
+    const [headerTop, setHeaderTop] = useState(-109);
+    const [token, setToken] = useState(null);
+    const [isSearching, setSearching] = useState(false);
+    const [isLoading, setLoading] = useState(true);
+    const [triggerLoading, setTriggerLoading] = useState(true);
+    const [orders, setOrders] = useState([]);
+
+    const [q, setQ] = useState('');
+    const [searchResults, setSearchResults] = useState([]);
+    const toRef = useRef(null);
+
+    const [items, setItems] = useState([]);
+
+    const [branch, setBranch] = useState(null);
+    const [isAdding, setAdding] = useState(false);
+
+    useEffect(() => {
+        if (token === null) {
+            AsyncStorage.getItem('user_token').then(tok => setToken(tok));
+        }
+    }, [token]);
+
+    useEffect(() => {
+        if (isLoading && triggerLoading && token !== null) {
+            setTriggerLoading(false);
+            axios.get(`${config.baseUrl}/api/stock_order`, {
+                headers: {
+                    Authorization: `Bearer ${token}`
+                }
+            })
+            .then(response => {
+                let res = response.data;
+                setLoading(false);
+                setOrders(res.orders);
+            })
+        } 
+    }, [isLoading, triggerLoading, token]);
+
+    const debounce = useDebouncedCallback(() => {
+        setSearching(true);
+        axios.get(`${config.baseUrl}/api/product/search?q=${q}&branch_id=${branch.id}`)
+        .then(response => {
+            let res = response.data;
+            setSearchResults(res.products);
+        })
+        .finally(() => setSearching(false))
+    }, 1000);
+
+    const chooseItem = (item) => {
+        let theItems = [...items];
+        let itemIndex = theItems.findIndex(data => data.id == item.id);
+        if (itemIndex < 0) {
+            theItems.push({
+                ...item,
+                max_quantity: item.quantity,
+                quantity: 1,
+            });
+        } else {
+            theItems.splice(itemIndex, 1);
+        }
+        setItems(theItems);
+        
+        if (toRef.current) {
+            clearTimeout(toRef.current);
+        }
+
+        toRef.current = setTimeout(() => {
+            setSearchResults([]);
+            setQ('');
+        }, 5000);
+    }
+
+    const changeQuantity = (index, action) => {
+        let theItems = [...items];
+        if (action === "increase") {
+            if (theItems[index]['quantity'] < theItems[index]['max_quantity']) {
+                theItems[index]['quantity'] += 1;
+            }
+        } else {
+            if (theItems[index].quantity > 1) {
+                theItems[index]['quantity'] -= 1;
+            } else {
+                theItems.splice(index, 1);
+            }
+        }
+        
+        setItems(theItems);
+    }
+
+    const submit = () => {
+        axios.post(`${config.baseUrl}/api/stock_order/store`, {
+            items, branch,
+        }, {
+            headers: {
+                Authorization: `Bearer ${token}`
+            }
+        })
+        .then(response => {
+            setItems([]);
+            setAdding(false);
+            setLoading(true);
+            setTriggerLoading(true);
+        })
+    }
+
+    const acceptOrder = order => {
+        axios.post(`${config.baseUrl}/api/stock_order/${order.id}/accept`, {}, {
+            headers: {
+                Authorization: `Bearer ${token}`
+            }
+        })
+        .then(response => {
+            setLoading(true);
+            setTriggerLoading(true);
+        })
+    }
+
+    return (
+        <React.Fragment>
+            <KeyboardAwareScrollView nestedScrollEnabled contentContainerStyle={styles.container} scrollEventThrottle={16} showsVerticalScrollIndicator={false} onScroll={e => {
+                let pos = e.nativeEvent.contentOffset.y;
+                if (pos < 100) {
+                    setHeaderTop(-109 + pos);
+                }
+
+                setScroll(pos);
+            }} refreshControl={
+                <RefreshControl refreshing={isLoading} onRefresh={() => {
+                    setLoading(true);
+                    setTriggerLoading(true);
+                }} />
+            }>
+                <Inline style={{paddingHorizontal: 20}}>
+                    <Button style={{paddingHorizontal: 0}} color={config.colors.primary} onPress={() => navigation.goBack()}>
+                        <MaterialIcons name="arrow-back" size={20} color={'#fff'} />
+                    </Button>
+                    <View style={{gap: 4, flexGrow: 1}}>
+                        <Text size={16} weight="500Medium" color="#fff">Request Pembelian</Text>
+                    </View>
+                </Inline>
+                
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap: 20,alignItems: 'flex-start'}}>
+                    <View />
+                    { user.accesses.map((acc, a) => (
+                        <View key={a} style={styles.branch_card}>
+                            <Text size={18} weight="c600SemiBold" color={config.colors.slate[700]}>{acc.branch.name}</Text>
+
+                            { orders.map((ord, o) => {
+                                if (ord.seeker_branch_id === acc.branch_id) {
+                                    return (
+                                        <Inline key={o} style={{...styles.item, ...styles.card_item}}>
+                                            <View style={{flexGrow: 1, gap: 5}}>
+                                                <Text weight="500Medium">{ord.product.name}</Text>
+                                                <Text size={11}>x{ord.quantity}</Text>
+                                            </View>
+                                            <Pressable style={styles.check_area} onPress={() => {
+                                                if (ord.status === null) {
+                                                    acceptOrder(ord);
+                                                }
+                                            }}>
+                                                { ord.status && <Ionicons name="checkmark" size={18} />}
+                                            </Pressable>
+                                        </Inline>
+                                    )
+                                }
+                            })}
+                            
+                            <TouchableOpacity style={styles.add_btn} onPress={() => {
+                                setBranch(acc.branch);
+                                setAdding(true);
+                            }}>
+                                <Ionicons name="add-outline" color={config.colors.slate[700]} size={18} />
+                            </TouchableOpacity>
+                        </View>
+                    )) }
+                    <View />
+                </ScrollView>
+
+                <View style={{height: 40}} />
+            </KeyboardAwareScrollView>
+            <Inline style={{
+                ...styles.header,
+                top: headerTop,
+            }}>
+                <Pressable onPress={() => {
+                    navigation.goBack();
+                }}>
+                    <MaterialIcons name="arrow-back" size={16} />
+                </Pressable>
+                <Text style={{flexGrow: 1}} align="center" weight="600SemiBold">Request Pembelian</Text>
+                <Pressable style={{opacity: 0}}>
+                    <MaterialIcons name="arrow-back" size={16} />
+                </Pressable>
+            </Inline>
+
+            {
+                isAdding &&
+                <BottomSheet onClose={() => {
+                    setBranch(null);
+                    setAdding(false);
+                }}>
+                    <View style={{gap: 20}}>
+                        <Inline>
+                            <View style={{flexGrow: 1, gap: 4}}>
+                                <Text size={18} weight="600SemiBold" color={config.colors.slate[700]}>Buat Permintaan</Text>
+                                <Text size={11} color={config.colors.slate[600]}>untuk {branch.name}</Text>
+                            </View>
+                            <TouchableOpacity onPress={() => {
+                                setBranch(null);
+                                setItems([]);
+                            }}>
+                                <Text size={12} color={config.colors.slate[500]}>Batal</Text>
+                            </TouchableOpacity>
+                        </Inline>
+
+                        <Input value={q} onChangeText={e => {
+                            setQ(e);
+                            if (e !== "") {
+                                debounce();
+                            }
+                        }} placeholder="Cari Produk" right={<Ionicons name="search-outline" size={20} color={config.colors.slate[500]} />} />
+                        {
+                            searchResults.length > 0 &&
+                            <Inline gap={10} style={{flexWrap: 'wrap'}}>
+                                { searchResults.map((item, i) => {
+                                    let hasAdded = items.findIndex(data => data.id === item.id) >= 0;
+                                    if (!hasAdded && item.quantity > 0) {
+                                        return (
+                                            <Inline key={i} style={{...styles.item, ...styles.item_product, borderColor: hasAdded ? config.colors.primary : '#ddd'}} gap={10} onPress={() => chooseItem(item)}>
+                                                <Text size={11} color={hasAdded ? config.colors.primary : config.colors.slate[700]}>{item.name}</Text>
+                                                <Ionicons name="add-outline" color={hasAdded ? config.colors.primary : config.colors.slate[700]} />
+                                            </Inline>
+                                        )
+                                    }
+                                })}
+                            </Inline>
+                        }
+                        {
+                            isSearching && <ActivityIndicator />
+                        }
+
+                        <View style={{gap: 15}}>
+                            { items.map((item, i) => (
+                                <Inline key={i} gap={10}>
+                                    { item.images.length === 0 ?
+                                        <View style={styles.product_image}>
+                                            <Ionicons name="image-outline" size={24} color={config.colors.slate[700]} />
+                                        </View>
+                                    :
+                                        <Image style={styles.product_image} />
+                                    }
+                                    <View style={{flexGrow: 1,gap: 4}}>
+                                        <Text>{item.name}</Text>
+                                        <Inline gap={5}>
+                                            <Text size={11}>Jumlah :</Text>
+                                            <Text size={11} weight="700Bold" color={config.colors.slate[700]}>{item.quantity}</Text>
+                                        </Inline>
+                                    </View>
+                                    <Inline gap={20}>
+                                        <TouchableOpacity style={{...styles.item, ...styles.btn}} onPress={() => changeQuantity(i, 'decrease')}>
+                                            <Ionicons name={item.quantity > 1 ? 'remove-outline' : 'trash-outline'} size={16} color={item.quantity > 1 ? config.colors.slate[600] : config.colors.red[500]} />
+                                        </TouchableOpacity>
+                                        <TouchableOpacity style={{...styles.item, ...styles.btn, opacity : item.quantity === item.max_quantity ? 0 : 1}} onPress={() => changeQuantity(i, 'increase')}>
+                                            <Ionicons name="add-outline" size={16} color={config.colors.slate[700]} />
+                                        </TouchableOpacity>
+                                    </Inline>
+                                </Inline>
+                            ))}
+                        </View>
+
+                        {
+                            items.length > 0 &&
+                            <>
+                                <View />
+                                <Button onPress={submit}>Minta</Button>
+                            </>
+                        }
+
+                    </View>
+                </BottomSheet>
+            }
+        </React.Fragment>
+    )
+}
+
+const styles = StyleSheet.create({
+    container: {
+        // padding: 20,
+        paddingTop: 65,
+        flexGrow: 1,
+        backgroundColor: config.colors.primary,
+        gap: 20,
+    },
+    header:{ 
+        backgroundColor: '#fff',
+        padding: 20,
+        paddingTop: 65,
+        position: 'absolute',
+        left: 0,right: 0,
+        shadowColor: '#ddd',
+        shadowOpacity: 0.7,
+        shadowRadius: 10,
+    },
+    branch_card: {
+        backgroundColor: config.colors.slate[100],
+        padding: 20,
+        borderRadius: 8,
+        minWidth: 300,
+        maxWidth: 300,
+        gap: 20,
+    },
+    add_btn: {
+        width: '100%',
+        alignItems: 'center',
+        justifyContent: 'center',
+        height: 42,
+        backgroundColor: `${config.colors.primary}20`,
+        borderRadius: 8,
+    },
+    item: {
+        borderWidth: 0.5,
+        borderColor: '#ddd',
+        borderRadius: 12,
+    },
+    item_product: {
+        padding: 5,
+        paddingHorizontal: 12,
+        borderRadius: 99
+    },
+    product_image: {
+        width: 50,
+        height: 50,
+        borderRadius: 8,
+        backgroundColor: config.colors.slate[200],
+        alignItems: 'center',
+        justifyContent: 'center',
+    },
+    card_item: {
+        padding: 15,
+        backgroundColor: "#fff",
+        borderRadius: 8,
+    },
+    check_area: {
+        backgroundColor: config.colors.slate[100],
+        width: 28,
+        height: 28,
+        borderRadius: 6,
+        borderWidth: 1,
+        borderColor: '#eee',
+        alignItems: 'center',
+        justifyContent: 'center'
+    }
+})
+
+export default StockOrder;
